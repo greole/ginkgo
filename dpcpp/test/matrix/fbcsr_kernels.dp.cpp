@@ -26,7 +26,7 @@ protected:
     {
         ASSERT_GT(gko::DpcppExecutor::get_num_devices("all"), 0);
         ref = gko::ReferenceExecutor::create();
-        dpcpp = gko::DpcppExecutor::create(0, ref);
+        dpcpp = gko::DpcppExecutor::create(0, ref, gko::DpcppExecutor::get_num_devices("gpu") > 0 ? "gpu" : "all");
     }
 
     void TearDown()

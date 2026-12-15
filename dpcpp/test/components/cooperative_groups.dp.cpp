@@ -35,7 +35,7 @@ class CooperativeGroups : public testing::TestWithParam<unsigned int> {
 protected:
     CooperativeGroups()
         : ref(gko::ReferenceExecutor::create()),
-          dpcpp(gko::DpcppExecutor::create(0, ref)),
+          dpcpp(gko::DpcppExecutor::create(0, ref, gko::DpcppExecutor::get_num_devices("gpu") > 0 ? "gpu" : "all")),
           test_case(3),
           max_num(test_case * 64),
           result(ref, max_num),

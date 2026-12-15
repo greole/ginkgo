@@ -6,6 +6,7 @@
 #define GKO_DPCPP_COMPONENTS_COOPERATIVE_GROUPS_DP_HPP_
 
 
+#include <cstdint>
 #include <type_traits>
 
 #include <ginkgo/config.hpp>
@@ -134,6 +135,132 @@ using is_communicator_group =
 namespace detail {
 
 
+#if GKO_SYCL_ACPP
+/**
+ * AdaptiveCpp (Metal) ignores reqd_sub_group_size: the hardware sub_group is
+ * always config::warp_size (32) lanes. Tiles of Size < 32 are therefore
+ * emulated as aligned partitions of the sub_group: lane l belongs to the tile
+ * starting at l - l % Size, and all communication uses select_from_group with
+ * indices that stay inside the tile.
+ */
+template <unsigned Size>
+class thread_block_tile : public sycl::sub_group {
+    using sub_group = sycl::sub_group;
+    using mask_type = config::lane_mask_type;
+    // Size > 32 still has to compile (kernels are instantiated for all
+    // device_configs) but is never selected: validate() only accepts the
+    // sub_group sizes the device reports, i.e. 32 on Metal.
+
+    static constexpr std::uint32_t tile_mask =
+        Size >= 32 ? ~std::uint32_t{} : ((std::uint32_t{1} << Size) - 1u);
+
+    // Metal simd shuffles only take 32 bit (or smaller) scalars/vectors:
+    // shuffle wider trivially copyable types word by word
+    template <typename ValueType>
+    __dpct_inline__ ValueType select(ValueType var, unsigned src) const noexcept
+    {
+        const auto& sg = static_cast<const sub_group&>(*this);
+        if constexpr (sizeof(ValueType) <= 4 &&
+                      std::is_arithmetic_v<ValueType>) {
+            return sycl::select_from_group(sg, var, src);
+        } else {
+            static_assert(sizeof(ValueType) % 4 == 0,
+                          "shuffled types must be a multiple of 32 bit");
+            constexpr int num_words = sizeof(ValueType) / 4;
+            struct words_t {
+                std::uint32_t w[num_words];
+            };
+            auto words = sycl::bit_cast<words_t>(var);
+            for (int i = 0; i < num_words; i++) {
+                words.w[i] = sycl::select_from_group(sg, words.w[i], src);
+            }
+            return sycl::bit_cast<ValueType>(words);
+        }
+    }
+
+public:
+    template <typename Group>
+    explicit thread_block_tile(const Group& parent_group)
+        : sub_group(), data_{Size, 0}
+    {
+        lane_ = static_cast<unsigned>(this->get_local_linear_id());
+        data_.rank = lane_ % Size;
+        base_ = lane_ - data_.rank;
+    }
+
+    __dpct_inline__ unsigned thread_rank() const noexcept { return data_.rank; }
+
+    __dpct_inline__ unsigned size() const noexcept { return Size; }
+
+    __dpct_inline__ void sync() const noexcept
+    {
+        sycl::group_barrier(static_cast<const sub_group&>(*this));
+    }
+
+    template <typename ValueType, typename SelectorType>
+    __dpct_inline__ ValueType shfl(ValueType var,
+                                   SelectorType selector) const noexcept
+    {
+        return select(var, base_ + static_cast<unsigned>(selector) % Size);
+    }
+
+    template <typename ValueType, typename SelectorType>
+    __dpct_inline__ ValueType shfl_xor(ValueType var,
+                                       SelectorType mask) const noexcept
+    {
+        return select(var, base_ + ((data_.rank ^ static_cast<unsigned>(mask)) % Size));
+    }
+
+    // out-of-range lanes keep their own value, as in cuda/hip
+    template <typename ValueType, typename SelectorType>
+    __dpct_inline__ ValueType shfl_up(ValueType var,
+                                      SelectorType delta) const noexcept
+    {
+        const auto d = static_cast<unsigned>(delta);
+        return select(var, data_.rank >= d ? lane_ - d : lane_);
+    }
+
+    template <typename ValueType, typename SelectorType>
+    __dpct_inline__ ValueType shfl_down(ValueType var,
+                                        SelectorType delta) const noexcept
+    {
+        const auto d = static_cast<unsigned>(delta);
+        return select(var, data_.rank + d < Size ? lane_ + d : lane_);
+    }
+
+    /**
+     * Bitmask of the predicate over the tile, bit i belongs to the thread with
+     * thread_rank() == i. Reduced as 32 bit (Metal has no 64 bit simd ops).
+     */
+    __dpct_inline__ mask_type ballot(int predicate) const noexcept
+    {
+        const std::uint32_t bits = sycl::reduce_over_group(
+            static_cast<const sub_group&>(*this),
+            (predicate != 0) ? std::uint32_t{1} << lane_ : std::uint32_t{0},
+            sycl::bit_or<std::uint32_t>());
+        return static_cast<mask_type>((bits >> base_) & tile_mask);
+    }
+
+    __dpct_inline__ bool any(int predicate) const noexcept
+    {
+        return ballot(predicate) != 0;
+    }
+
+    __dpct_inline__ bool all(int predicate) const noexcept
+    {
+        return ballot(predicate) == static_cast<mask_type>(tile_mask);
+    }
+
+
+private:
+    struct alignas(8) {
+        unsigned size;
+        unsigned rank;
+    } data_;
+    unsigned lane_;
+    unsigned base_;
+};
+#else
 /**
  * This is a limited implementation of the DPCPP thread_block_tile.
  */
@@ -248,6 +375,7 @@ private:
         unsigned rank;
     } data_;
 };
+#endif  // GKO_SYCL_ACPP
 
 
 // specialization for 1
