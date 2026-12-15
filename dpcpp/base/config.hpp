@@ -84,9 +84,16 @@ struct encode_list<syn::type_list<Types...>> {
 
 
 // dcfg_block_type_list_t is the type list for different workgroup size.
+#if GKO_SYCL_ACPP
+// Apple GPUs (Metal) only support sub_group size 32
+using dcfg_block_type_list_t =
+    syn::type_list<device_config<512, 32>, device_config<256, 32>,
+                   device_config<128, 32>>;
+#else
 using dcfg_block_type_list_t =
     syn::type_list<device_config<512, 16>, device_config<256, 16>,
                    device_config<128, 16>>;
+#endif
 
 // dcfg_block_list_t is the value list variant of dcfg_block_type_list_t
 using dcfg_block_list_t = encode_list<dcfg_block_type_list_t>::type;
