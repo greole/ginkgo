@@ -342,8 +342,14 @@ const std::map<std::string, std::function<std::shared_ptr<gko::Executor>(bool)>>
                  property = dpcpp_queue_property::in_order |
                             dpcpp_queue_property::enable_profiling;
              }
-             return gko::DpcppExecutor::create(
-                 FLAGS_device_id, gko::OmpExecutor::create(), "all", property);
+#if GKO_SYCL_ACPP
+             // AdaptiveCpp builds (Apple GPUs) are built without OpenMP
+             auto host = gko::ReferenceExecutor::create();
+#else
+             auto host = gko::OmpExecutor::create();
+#endif
+             return gko::DpcppExecutor::create(FLAGS_device_id, host, "all",
+                                               property);
          }}};
 
 

@@ -133,7 +133,7 @@ function(
             target_compile_definitions("${name}" PRIVATE HAS_HIP=1)
             target_link_libraries("${name}" hipsparse_linops_${type})
         endif()
-        if(GINKGO_BUILD_SYCL)
+        if(GINKGO_BUILD_SYCL AND NOT GINKGO_SYCL_ACPP)
             target_compile_definitions("${name}" PRIVATE HAS_DPCPP=1)
             target_link_libraries("${name}" onemkl_linops_${type})
         endif()
@@ -211,10 +211,19 @@ if(GINKGO_BUILD_HIP)
 endif()
 
 if(GINKGO_BUILD_SYCL)
-    ginkgo_benchmark_onemkl_linops(d GKO_BENCHMARK_USE_DOUBLE_PRECISION)
-    ginkgo_benchmark_onemkl_linops(s GKO_BENCHMARK_USE_SINGLE_PRECISION)
-    ginkgo_benchmark_onemkl_linops(z GKO_BENCHMARK_USE_DOUBLE_COMPLEX_PRECISION)
-    ginkgo_benchmark_onemkl_linops(c GKO_BENCHMARK_USE_SINGLE_COMPLEX_PRECISION)
+    # no oneMKL with AdaptiveCpp
+    if(NOT GINKGO_SYCL_ACPP)
+        ginkgo_benchmark_onemkl_linops(d GKO_BENCHMARK_USE_DOUBLE_PRECISION)
+        ginkgo_benchmark_onemkl_linops(s GKO_BENCHMARK_USE_SINGLE_PRECISION)
+        ginkgo_benchmark_onemkl_linops(
+            z
+            GKO_BENCHMARK_USE_DOUBLE_COMPLEX_PRECISION
+        )
+        ginkgo_benchmark_onemkl_linops(
+            c
+            GKO_BENCHMARK_USE_SINGLE_COMPLEX_PRECISION
+        )
+    endif()
     add_library(dpcpp_timer utils/dpcpp_timer.dp.cpp)
     target_compile_options(dpcpp_timer PRIVATE ${GINKGO_DPCPP_FLAGS})
     gko_add_sycl_to_target(TARGET dpcpp_timer SOURCES utils/dpcpp_timer.dp.cpp)

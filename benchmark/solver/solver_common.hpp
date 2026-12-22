@@ -289,8 +289,11 @@ void write_precond_info(const gko::LinOp* precond, json& precond_info)
             jacobi->get_parameters().block_pointers.get_const_data();
         precond_info["block_sizes"] = json::array();
         const auto nblocks = jacobi->get_num_blocks();
-        for (auto i = decltype(nblocks){0}; i < nblocks; ++i) {
-            precond_info["block_sizes"].push_back(bdata[i + 1] - bdata[i]);
+        // scalar Jacobi (max_block_size 1) stores no block pointers
+        if (bdata) {
+            for (auto i = decltype(nblocks){0}; i < nblocks; ++i) {
+                precond_info["block_sizes"].push_back(bdata[i + 1] - bdata[i]);
+            }
         }
 
         // extract block precisions
